@@ -1062,11 +1062,14 @@ def extract_pdf_document(
     toc_targets = []
     if tex_toc:
         for t in tex_toc:
+            bare_title = re.sub(r"^\d+(?:\.\d+)*\.?\s*", "", t["title"]).strip()
             toc_targets.append({
                 "id": t["id"],
                 "title": t["title"],
+                "bare_title": bare_title,
                 "level": t["level"],
                 "norm": _norm_pdf_match(t["title"]),
+                "norm_bare": _norm_pdf_match(bare_title),
                 "page": None,
                 "y": None,
             })
@@ -1097,7 +1100,6 @@ def extract_pdf_document(
 
         tp = page.get_textpage()
         n = tp.count_chars()
-        full = tp.get_text_range(0, n)
 
         # Adaptive outer-margin thresholds (7.4% of page width, e.g. 45.3pt on 612pt US-Letter)
         left_margin_x = pw * 0.074
@@ -1105,7 +1107,9 @@ def extract_pdf_document(
 
         items = []
         for ci in range(n):
-            ch = full[ci]
+            ch = tp.get_text_range(ci, 1)
+            if not ch:
+                continue
             if ch in ("\r", "\n"):
                 items.append(("BR", None))
                 continue
@@ -1151,8 +1155,9 @@ def extract_pdf_document(
                 pb = cur_boxes[-1]
                 cy = (box[1] + box[3]) / 2.0
                 x_gap = box[0] - pb[2]
+                same_ligature = abs(box[0] - pb[0]) < 1.0 and abs(box[2] - pb[2]) < 1.0
                 same_line_y = (env_b - 3.5) <= cy <= (env_t + 3.5)
-                if (not same_line_y) or x_gap < -6.0 or x_gap > 20.0:
+                if (not same_line_y) or ((not same_ligature) and (x_gap < -6.0 or x_gap > 20.0)):
                     flush()
             if has_box:
                 cur_boxes.append(box)
@@ -1203,14 +1208,39 @@ def extract_pdf_document(
 
             if toc_targets:
                 for ti in range(next_toc_i, min(len(toc_targets), next_toc_i + 3)):
-                    tn = toc_targets[ti]["norm"]
-                    if tn and (norm_ln == tn or (len(tn) >= 6 and norm_ln.startswith(tn[: min(len(tn), 14)]))):
-                        if len(norm_ln) <= len(tn) + 12:
-                            toc_targets[ti]["page"] = pi + 1
-                            toc_targets[ti]["y"] = round(y_pct_val, 2)
-                            cur_sec = toc_targets[ti]["title"]
-                            next_toc_i = ti + 1
-                            break
+                    tgt = toc_targets[ti]
+                    tn = tgt["norm"]
+                    tn_bare = tgt["norm_bare"]
+                    matched_bare = False
+                    matched = False
+                    def _match_heading(target_norm: str) -> bool:
+                        if not target_norm:
+                            return False
+                        if norm_ln == target_norm:
+                            return True
+                        # Wrapped multi-line heading: first visual line is a strict prefix of target_norm
+                        if len(norm_ln) >= min(len(target_norm), 14) and target_norm.startswith(norm_ln):
+                            return True
+                        # Single-line heading with minor trailing punctuation/number
+                        if len(target_norm) >= 6 and norm_ln.startswith(target_norm) and len(norm_ln) <= len(target_norm) + 8:
+                            return True
+                        return False
+
+                    if _match_heading(tn):
+                        matched = True
+                    elif _match_heading(tn_bare):
+                        matched = True
+                        matched_bare = True
+                    elif tgt["id"] == "sec_hdr__references" and norm_ln in ("references", "参考文献"):
+                        matched = True
+                    if matched:
+                        if matched_bare and tgt["bare_title"]:
+                            tgt["title"] = tgt["bare_title"]
+                        tgt["page"] = pi + 1
+                        tgt["y"] = round(y_pct_val, 2)
+                        cur_sec = tgt["title"]
+                        next_toc_i = ti + 1
+                        break
             else:
                 # PDF-only heading auto-detection
                 t_strip = ln["text"].strip()
