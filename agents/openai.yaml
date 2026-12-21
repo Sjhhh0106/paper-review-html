@@ -1,0 +1,4 @@
+interface:
+  display_name: "Paper Review HTML Workstation"
+  short_description: "Auto-detect latest & previous paper PDFs/LaTeX to build an interactive PDF diff & annotation HTML."
+  default_prompt: "Use $paper-review-html to auto-detect the latest and second-latest manuscript versions in the workspace, generate the pixel-exact PDF interactive review HTML with version-diff overlays and draggable copy/annotation tools, and verify page and diff counts."
